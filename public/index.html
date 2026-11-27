@@ -167,18 +167,55 @@ function draw(){
   ctx.fillStyle='#dfe9f2'; for(const x of [140,280]) for(let y=-30+(G.road%60); y<520; y+=60) ctx.fillRect(x,y,5,30);
   // carburant
   for(const f of G.fuels){ ctx.fillStyle='#f5a623'; ctx.beginPath(); ctx.arc(f.x,f.y,14,0,7); ctx.fill(); ctx.fillStyle='#0e2a47'; ctx.font='bold 14px system-ui'; ctx.textAlign='center'; ctx.fillText('⛽',f.x,f.y+5); }
-  // trafic
+  // trafic — vraies voitures, camions et motos adverses, bien visibles
   for(const t of G.traffic){
-    const x=laneX(t.lane);
-    ctx.fillStyle= t.kind==='truck'?'#8e44ad': t.kind==='bike'?'#e74c3c':'#4da6ff';
-    ctx.fillRect(x-23,t.y,46,t.kind==='truck'?110:80);
-    ctx.fillStyle='rgba(255,255,255,.25)'; ctx.fillRect(x-18,t.y+8,36,18);
+    const x=laneX(t.lane), y=t.y;
+    // roues noires, visibles sur les côtés
+    ctx.fillStyle='#111';
+    if(t.kind==='truck'){
+      ctx.fillRect(x-27,y+10,8,18); ctx.fillRect(x+19,y+10,8,18);
+      ctx.fillRect(x-27,y+50,8,18); ctx.fillRect(x+19,y+50,8,18);
+      ctx.fillRect(x-27,y+88,8,18); ctx.fillRect(x+19,y+88,8,18);
+      // caisse du camion
+      ctx.fillStyle='#9b59b6'; ctx.fillRect(x-23,y,46,68);
+      ctx.fillStyle='rgba(255,255,255,.18)'; ctx.fillRect(x-19,y+6,38,10);
+      // cabine
+      ctx.fillStyle='#7d3c98'; ctx.fillRect(x-23,y+68,46,42);
+      ctx.fillStyle='#bfe6ff'; ctx.fillRect(x-18,y+74,36,16);
+      // phares
+      ctx.fillStyle='#ffe27a'; ctx.fillRect(x-20,y+104,10,6); ctx.fillRect(x+10,y+104,10,6);
+    } else if(t.kind==='bike'){
+      // moto adverse : deux roues, guidon, pilote
+      ctx.fillStyle='#111';
+      ctx.beginPath(); ctx.arc(x,y+12,9,0,7); ctx.fill();
+      ctx.beginPath(); ctx.arc(x,y+52,9,0,7); ctx.fill();
+      ctx.fillStyle='#e74c3c'; ctx.fillRect(x-7,y+8,14,48);
+      ctx.fillStyle='#f5a623'; ctx.beginPath(); ctx.arc(x,y+26,9,0,7); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.fillRect(x-5,y+2,10,6);
+    } else {
+      ctx.fillRect(x-27,y+12,8,18); ctx.fillRect(x+19,y+12,8,18);
+      ctx.fillRect(x-27,y+56,8,18); ctx.fillRect(x+19,y+56,8,18);
+      // carrosserie
+      ctx.fillStyle='#4da6ff'; ctx.fillRect(x-23,y,46,80);
+      // toit et vitres
+      ctx.fillStyle='#2b6cb0'; ctx.fillRect(x-20,y+20,40,28);
+      ctx.fillStyle='#bfe6ff'; ctx.fillRect(x-17,y+24,34,20);
+      ctx.fillStyle='#bfe6ff'; ctx.fillRect(x-18,y+52,36,12);
+      // phares avant (en bas, vers le joueur) et feux arrière
+      ctx.fillStyle='#ffe27a'; ctx.fillRect(x-20,y+74,10,6); ctx.fillRect(x+10,y+74,10,6);
+      ctx.fillStyle='#e74c3c'; ctx.fillRect(x-20,y,10,5); ctx.fillRect(x+10,y,10,5);
+    }
   }
-  // moto joueur
+  // moto joueur — grande, verte, bien visible : roues, réservoir, pilote avec casque
   const px=G.x, py=430;
-  ctx.fillStyle='#22b573'; ctx.beginPath(); ctx.ellipse(px,py,22,42,0,0,7); ctx.fill();
-  ctx.fillStyle='#0e2a47'; ctx.beginPath(); ctx.arc(px,py-18,11,0,7); ctx.fill();
-  ctx.fillStyle='#fff'; ctx.fillRect(px-18,py+10,10,8); ctx.fillRect(px+8,py+10,10,8);
+  ctx.fillStyle='#111';
+  ctx.beginPath(); ctx.arc(px,py-30,11,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(px,py+30,11,0,7); ctx.fill();
+  ctx.fillStyle='#22b573'; ctx.beginPath(); ctx.ellipse(px,py,20,42,0,0,7); ctx.fill();
+  ctx.fillStyle='#0e2a47'; ctx.fillRect(px-14,py-8,28,20);
+  ctx.fillStyle='#178a57'; ctx.beginPath(); ctx.arc(px,py-18,12,0,7); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(px,py-18,7,0,7); ctx.fill();
+  ctx.fillStyle='#ffe27a'; ctx.fillRect(px-8,py-42,16,7);
   if(G.count!=null && G.count>0){ ctx.fillStyle='#fff'; ctx.font='900 64px system-ui'; ctx.textAlign='center'; ctx.fillText(G.count,210,260); }
   if(G.paused){ ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(0,0,420,520); ctx.fillStyle='#fff'; ctx.font='900 34px system-ui'; ctx.textAlign='center'; ctx.fillText('Pause',210,260); }
 }
