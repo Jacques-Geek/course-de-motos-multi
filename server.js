@@ -47,7 +47,7 @@ function publicRoom(room) {
     players: room.players.map((p) => ({
       id: p.id, pseudo: p.pseudo, color: p.color, isHost: p.id === room.hostId,
       distance: p.distance, score: p.score, finished: p.finished,
-      finishTime: p.finishTime,
+      finishTime: p.finishTime, lane: p.lane ?? 1,
     })),
   };
 }
@@ -100,7 +100,7 @@ wss.on('connection', (ws) => {
       const playerId = newId();
       const room = {
         code, hostId: playerId, maxPlayers, status: 'waiting', createdAt: Date.now(),
-        players: [{ id: playerId, pseudo, color: COLORS[0], distance: 0, score: 0, finished: false, finishTime: null }],
+        players: [{ id: playerId, pseudo, color: COLORS[0], distance: 0, score: 0, finished: false, finishTime: null, lane: 1 }],
       };
       rooms.set(code, room);
       clients.set(ws, { playerId, code });
@@ -120,7 +120,7 @@ wss.on('connection', (ws) => {
       const playerId = newId();
       room.players.push({
         id: playerId, pseudo, color: COLORS[room.players.length % COLORS.length],
-        distance: 0, score: 0, finished: false, finishTime: null,
+        distance: 0, score: 0, finished: false, finishTime: null, lane: 1,
       });
       clients.set(ws, { playerId, code });
       send(ws, { type: 'roomJoined', code, playerId, room: publicRoom(room) });
@@ -136,8 +136,9 @@ wss.on('connection', (ws) => {
       if (room.players.length < 2) return send(ws, { type: 'error', message: 'Il faut au moins 2 joueurs pour lancer la course.' });
       room.status = 'racing';
       room.startedAt = Date.now();
-      for (const p of room.players) { p.distance = 0; p.score = 0; p.finished = false; p.finishTime = null; }
-      return broadcast(room, { type: 'raceStarted', room: publicRoom(room), startedAt: room.startedAt });
+      room.seed = Math.floor(Math.random() * 4294967296);
+      for (const p of room.players) { p.distance = 0; p.score = 0; p.finished = false; p.finishTime = null; p.lane = 1; }
+      return broadcast(room, { type: 'raceStarted', room: publicRoom(room), startedAt: room.startedAt, seed: room.seed });
     }
 
     if (msg.type === 'progress') {
@@ -148,6 +149,7 @@ wss.on('connection', (ws) => {
       if (!p || p.finished) return;
       p.distance = Math.max(p.distance, Number(msg.distance) || 0);
       p.score = Math.max(p.score, Number(msg.score) || 0);
+      if ([0, 1, 2].includes(Number(msg.lane))) p.lane = Number(msg.lane);
       if (msg.finished) {
         p.finished = true;
         p.finishTime = Number(msg.finishTime) || (Date.now() - room.startedAt);
@@ -163,7 +165,7 @@ wss.on('connection', (ws) => {
       if (!room) return send(ws, { type: 'error', message: 'Tu n’es dans aucune course.' });
       if (room.hostId !== info.playerId) return send(ws, { type: 'error', message: 'Seul l’hôte peut lancer une revanche.' });
       room.status = 'waiting';
-      for (const p of room.players) { p.distance = 0; p.score = 0; p.finished = false; p.finishTime = null; }
+      for (const p of room.players) { p.distance = 0; p.score = 0; p.finished = false; p.finishTime = null; p.lane = 1; }
       return broadcast(room, { type: 'rematch', room: publicRoom(room) });
     }
 
