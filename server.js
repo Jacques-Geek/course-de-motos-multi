@@ -4,6 +4,7 @@
 const express = require('express');
 const http = require('http');
 const path = require('path');
+const fs = require('fs');
 const { WebSocketServer } = require('ws');
 
 const app = express();
@@ -15,6 +16,27 @@ const MAX_SPEED_MPS = 75;       // vitesse max plausible (boost = ~68 m/s)
 const AFTER_FIRST_MS = 60000;   // la course se termine 60 s après le premier arrivé
 const HEARTBEAT_MS = 25000;     // ping WebSocket (évite les coupures du proxy Render)
 
+// Compteur de visites PRIVE : combien de personnes ont ouvert le jeu.
+// Un cookie anonyme (cmv) distingue un nouveau visiteur d'un rechargement.
+// Sauvegarde dans stats.json (remis a zero a chaque redeploiement Render).
+// Lecture reservee a celui qui connait STATS_KEY (variable d'environnement
+// Render, jamais dans le code ni sur GitHub) : /api/stats?key=TA_CLE
+const STATS_FILE = path.join(__dirname, 'stats.json');
+let stats = { visits: 0, visitors: 0 };
+try { const saved = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')); stats.visits = saved.visits || 0; stats.visitors = saved.visitors || 0; } catch {}
+function saveStats() { try { fs.writeFileSync(STATS_FILE, JSON.stringify(stats)); } catch {} }
+const STATS_KEY = process.env.STATS_KEY || '';
+app.get('/', (req, res, next) => {
+  stats.visits += 1;
+  const cookies = Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=').map(decodeURIComponent)).filter((p) => p[0]));
+  if (!cookies.cmv) { stats.visitors += 1; res.cookie('cmv', newId(), { maxAge: 365 * 24 * 60 * 60 * 1000, httpOnly: true }); }
+  saveStats();
+  next();
+});
+app.get('/api/stats', (req, res) => {
+  if (!STATS_KEY || req.query.key !== STATS_KEY) return res.status(403).json({ error: 'Acces refuse.' });
+  res.json({ visits: stats.visits, visitors: stats.visitors, rooms: rooms.size });
+});
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.json({ ok: true, rooms: rooms.size }));
 // Petit état public (sans pseudo) utile pour vérifier le déploiement.
