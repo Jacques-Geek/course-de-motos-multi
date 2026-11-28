@@ -149,11 +149,21 @@ function newGame(multi){
   G={lane:1, x:LANES[1], speed:90, dist:0, distFrac:0, score:0, level:1, traffic:[], fuels:[], road:0, paused:false, over:false, finished:false, crashUntil:0, invUntil:0, gas:false, brake:false, lastTs:0, startTime:Date.now(), count: multi?null:0};
   spawnTraffic(true);
 }
+const VH2={car:108,truck:144,bike:84};
 function spawnTraffic(initial){
-  // au moins un véhicule devant, jamais sur les 3 voies en même temps
+  // Vraie voie : jamais 3 voies bloquées, jamais 2 véhicules qui se chevauchent.
+  // Un véhicule n'apparaît que si sa voie est libre en haut de l'écran,
+  // avec une distance de sécurité derrière le véhicule qui le précède.
   const lanes=[0,1,2].sort(()=>Math.random()-.5).slice(0, Math.random()<0.5?1:2);
   for(const l of lanes){
-    G.traffic.push({lane:l, y: initial? -100-Math.random()*300 : -80, w:46, h:86, kind: Math.random()<0.2?'truck':(Math.random()<0.3?'bike':'car'), speed: 55+Math.random()*35, passed:false, near:false});
+    const kind = Math.random()<0.2?'truck':(Math.random()<0.3?'bike':'car');
+    const h = VH2[kind];
+    // voie libre ? aucun véhicule de cette voie à moins de 220 px du point d'entrée
+    const blocked = G.traffic.some(t=>t.lane===l && t.y < 180 && (t.y+ (VH2[t.kind]||108)) > -220);
+    if(blocked) continue;
+    // ne pas apparaître collé à un véhicule d'une voie voisine au même niveau
+    const y = initial? -100-Math.random()*300 : -h-10;
+    G.traffic.push({lane:l, y, w:46, h, kind, speed: 55+Math.random()*35, passed:false, near:false});
   }
 }
 function laneX(l){ return LANES[l]; }
@@ -225,7 +235,35 @@ function step(ts){
   if(Math.random()<dt*0.12 && G.fuels.length<1) G.fuels.push({x:laneX(Math.floor(Math.random()*3)), y:-30});
   const VH={car:108,truck:144,bike:84};
   for(const t of G.traffic){
-    t.y += (G.speed - t.speed)*dt*1.6;
+    // Suivi de file, comme sur une vraie route : un véhicule ne rattrape
+    // jamais celui qui est devant lui dans la même voie, il ralentit
+    // et garde une distance de sécurité. Aucun chevauchement possible.
+    let effSpeed = t.speed;
+    let ahead = null, bestGap = 1e9;
+    for(const o of G.traffic){
+      if(o===t || o.lane!==t.lane) continue;
+      const gap = (o.y + (VH2[o.kind]||108)) - t.y; // distance pare-chocs arrière -> avant
+      // 'ahead' = véhicule devant (plus bas à l'écran, plus proche du joueur)
+      if(o.y > t.y && (o.y - t.y) < bestGap){ bestGap = o.y - t.y; ahead = o; }
+      void gap;
+    }
+    if(ahead){
+      const aheadH = VH2[ahead.kind]||108;
+      const safe = aheadH + 70; // distance de sécurité selon la taille du véhicule devant
+      if(bestGap < safe + 120){
+        // on roule à la vitesse du véhicule devant, on ne le dépasse jamais par la même voie
+        effSpeed = Math.max(t.speed, ahead.speed);
+      }
+      if(bestGap < safe){
+        effSpeed = ahead.speed + 8; // presque à l'arrêt relatif : on garde l'écart
+      }
+      if(bestGap < aheadH + 20){
+        // sécurité absolue : on se cale derrière, aucun chevauchement
+        t.y = ahead.y - aheadH - 22;
+        effSpeed = ahead.speed;
+      }
+    }
+    t.y += (G.speed - effSpeed)*dt*1.6;
     const th=VH[t.kind]||108;
     if(!t.passed && t.y>500){ t.passed=true; G.score+=10; showHint('Dépassement +10'); }
     if(!t.near && t.lane!==G.lane && Math.abs((t.y+th/2)-430)<110 && Math.abs(laneX(t.lane)-G.x)<80){ t.near=true; G.score+=25; showHint('Dépassement serré +25'); }
