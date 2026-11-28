@@ -155,15 +155,24 @@ function spawnTraffic(initial){
   // Un véhicule n'apparaît que si sa voie est libre en haut de l'écran,
   // avec une distance de sécurité derrière le véhicule qui le précède.
   const lanes=[0,1,2].sort(()=>Math.random()-.5).slice(0, Math.random()<0.5?1:2);
+  // Comme sur une vraie route, il faut TOUJOURS laisser un passage :
+  // jamais les 3 voies bloquées à la même hauteur, et les véhicules
+  // d'une même vague sont décalés verticalement pour pouvoir slalomer.
+  const occupiedNear = G.traffic.filter(t=>t.y>-180 && t.y<380).map(t=>t.lane);
+  let spawned = 0;
   for(const l of lanes){
+    if(occupiedNear.includes(l)) continue;
+    if(occupiedNear.length + spawned >= 2 && !initial) continue; // max 2 voies occupées près du joueur
+    if(spawned>=1 && !initial) continue; // une seule nouvelle voiture à la fois, pour garder un passage
     const kind = Math.random()<0.2?'truck':(Math.random()<0.3?'bike':'car');
     const h = VH2[kind];
     // voie libre ? aucun véhicule de cette voie à moins de 220 px du point d'entrée
     const blocked = G.traffic.some(t=>t.lane===l && t.y < 180 && (t.y+ (VH2[t.kind]||108)) > -220);
     if(blocked) continue;
-    // ne pas apparaître collé à un véhicule d'une voie voisine au même niveau
-    const y = initial? -100-Math.random()*300 : -h-10;
+    // décalage vertical : le 2e véhicule d'une vague est 260 px plus haut, jamais à la même hauteur
+    const y = initial? -100 - spawned*260 - Math.random()*120 : -h-10;
     G.traffic.push({lane:l, y, w:46, h, kind, speed: 55+Math.random()*35, passed:false, near:false});
+    spawned++;
   }
 }
 function laneX(l){ return LANES[l]; }
