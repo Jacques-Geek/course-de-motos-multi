@@ -9,9 +9,15 @@ const { WebSocketServer } = require('ws');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+const FINISH = 2000;            // longueur de la course (m)
+const COUNTDOWN_MS = 3000;      // compte à rebours côté client
+const MAX_SPEED_MPS = 75;       // vitesse max plausible (boost = ~68 m/s)
+const AFTER_FIRST_MS = 60000;   // la course se termine 60 s après le premier arrivé
+const HEARTBEAT_MS = 25000;     // ping WebSocket (évite les coupures du proxy Render)
+
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.json({ ok: true, rooms: rooms.size }));
-// Petit état public (sans pseudo sensible) utile pour vérifier le déploiement.
+// Petit état public (sans pseudo) utile pour vérifier le déploiement.
 app.get('/api/rooms', (req, res) => {
   res.json([...rooms.values()].map((r) => ({
     code: r.code, status: r.status, maxPlayers: r.maxPlayers,
@@ -20,7 +26,7 @@ app.get('/api/rooms', (req, res) => {
 });
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, maxPayload: 4096 });
 
 const rooms = new Map(); // code -> room
 const clients = new Map(); // ws -> { playerId, code }
@@ -38,6 +44,9 @@ function newCode() {
 function newId() {
   return Math.random().toString(36).slice(2, 10);
 }
+function freshPlayer(id, pseudo, color) {
+  return { id, pseudo, color, distance: 0, score: 0, lane: 1, finished: false, finishTime: null };
+}
 function publicRoom(room) {
   return {
     code: room.code,
@@ -46,8 +55,8 @@ function publicRoom(room) {
     hostId: room.hostId,
     players: room.players.map((p) => ({
       id: p.id, pseudo: p.pseudo, color: p.color, isHost: p.id === room.hostId,
-      distance: p.distance, score: p.score, finished: p.finished,
-      finishTime: p.finishTime, lane: p.lane ?? 1,
+      distance: p.distance, score: p.score, lane: p.lane, finished: p.finished,
+      finishTime: p.finishTime,
     })),
   };
 }
@@ -61,8 +70,23 @@ function broadcast(room, msg) {
 function send(ws, msg) {
   if (ws.readyState === 1) ws.send(JSON.stringify(msg));
 }
+function clearEndTimer(room) {
+  if (room.endTimer) { clearTimeout(room.endTimer); room.endTimer = null; }
+}
 function cleanupRoom(room) {
-  if (room.players.length === 0) rooms.delete(room.code);
+  if (room.players.length === 0) { clearEndTimer(room); rooms.delete(room.code); }
+}
+function finishRace(room) {
+  if (room.status !== 'racing') return;
+  clearEndTimer(room);
+  // Les pilotes qui n'ont pas fini sont "non classés" (finishTime = null).
+  for (const p of room.players) if (!p.finished) { p.finished = true; p.finishTime = null; }
+  room.status = 'finished';
+  broadcast(room, { type: 'raceFinished', room: publicRoom(room) });
+}
+function checkFinish(room) {
+  if (room.status !== 'racing') return;
+  if (room.players.length > 0 && room.players.every((p) => p.finished)) finishRace(room);
 }
 function removePlayer(ws) {
   const info = clients.get(ws);
@@ -74,33 +98,32 @@ function removePlayer(ws) {
   if (room.hostId === info.playerId && room.players.length > 0) {
     room.hostId = room.players[0].id; // le plus ancien devient hôte
   }
-  if (room.status === 'racing' && room.players.length > 0) {
-    checkFinish(room);
-  }
   broadcast(room, { type: 'roomUpdate', room: publicRoom(room) });
+  if (room.status === 'racing' && room.players.length > 0) checkFinish(room);
   cleanupRoom(room);
-}
-function checkFinish(room) {
-  if (room.status !== 'racing') return;
-  if (room.players.length > 0 && room.players.every((p) => p.finished)) {
-    room.status = 'finished';
-    broadcast(room, { type: 'raceFinished', room: publicRoom(room) });
-  }
 }
 
 wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return send(ws, { type: 'error', message: 'Message invalide.' }); }
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'ping') return send(ws, { type: 'pong' });
 
     if (msg.type === 'createRoom') {
+      removePlayer(ws); // un joueur = une seule salle à la fois
       const pseudo = String(msg.pseudo || 'Pilote').trim().slice(0, 20) || 'Pilote';
       const maxPlayers = [2, 3, 4].includes(Number(msg.maxPlayers)) ? Number(msg.maxPlayers) : 2;
       const code = newCode();
       const playerId = newId();
       const room = {
         code, hostId: playerId, maxPlayers, status: 'waiting', createdAt: Date.now(),
-        players: [{ id: playerId, pseudo, color: COLORS[0], distance: 0, score: 0, finished: false, finishTime: null, lane: 1 }],
+        seed: 0, startedAt: 0, endTimer: null,
+        players: [freshPlayer(playerId, pseudo, COLORS[0])],
       };
       rooms.set(code, room);
       clients.set(ws, { playerId, code });
@@ -108,6 +131,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'joinRoom') {
+      removePlayer(ws);
       const code = String(msg.code || '').trim().toUpperCase();
       const pseudo = String(msg.pseudo || 'Pilote').trim().slice(0, 20) || 'Pilote';
       const room = rooms.get(code);
@@ -118,10 +142,9 @@ wss.on('connection', (ws) => {
         return send(ws, { type: 'error', message: 'Ce pseudo est déjà pris dans cette course.' });
       }
       const playerId = newId();
-      room.players.push({
-        id: playerId, pseudo, color: COLORS[room.players.length % COLORS.length],
-        distance: 0, score: 0, finished: false, finishTime: null, lane: 1,
-      });
+      const used = new Set(room.players.map((p) => p.color));
+      const color = COLORS.find((c) => !used.has(c)) || COLORS[room.players.length % COLORS.length];
+      room.players.push(freshPlayer(playerId, pseudo, color));
       clients.set(ws, { playerId, code });
       send(ws, { type: 'roomJoined', code, playerId, room: publicRoom(room) });
       return broadcast(room, { type: 'roomUpdate', room: publicRoom(room) });
@@ -134,11 +157,12 @@ wss.on('connection', (ws) => {
       if (room.hostId !== info.playerId) return send(ws, { type: 'error', message: 'Seul l’hôte peut lancer la course.' });
       if (room.status !== 'waiting') return send(ws, { type: 'error', message: 'La course est déjà lancée.' });
       if (room.players.length < 2) return send(ws, { type: 'error', message: 'Il faut au moins 2 joueurs pour lancer la course.' });
+      clearEndTimer(room);
       room.status = 'racing';
-      room.startedAt = Date.now();
-      room.seed = Math.floor(Math.random() * 4294967296);
-      for (const p of room.players) { p.distance = 0; p.score = 0; p.finished = false; p.finishTime = null; p.lane = 1; }
-      return broadcast(room, { type: 'raceStarted', room: publicRoom(room), startedAt: room.startedAt, seed: room.seed });
+      room.seed = Math.floor(Math.random() * 4294967296); // même trafic pour tous les pilotes
+      room.startedAt = Date.now() + COUNTDOWN_MS;           // top départ = fin du compte à rebours
+      for (const p of room.players) { p.distance = 0; p.score = 0; p.lane = 1; p.finished = false; p.finishTime = null; }
+      return broadcast(room, { type: 'raceStarted', room: publicRoom(room), seed: room.seed, startedAt: room.startedAt });
     }
 
     if (msg.type === 'progress') {
@@ -147,13 +171,23 @@ wss.on('connection', (ws) => {
       if (!room || room.status !== 'racing') return;
       const p = room.players.find((x) => x.id === info.playerId);
       if (!p || p.finished) return;
-      p.distance = Math.max(p.distance, Number(msg.distance) || 0);
-      p.score = Math.max(p.score, Number(msg.score) || 0);
-      if ([0, 1, 2].includes(Number(msg.lane))) p.lane = Number(msg.lane);
-      if (msg.finished) {
+
+      // Le serveur ne fait pas aveuglément confiance au navigateur :
+      // la distance et le score sont plafonnés par le temps écoulé.
+      const now = Date.now();
+      const elapsed = Math.max(0, (now - room.startedAt) / 1000);
+      const maxDist = Math.min(FINISH, elapsed * MAX_SPEED_MPS + 80);
+      const claimed = Math.min(Math.max(0, Number(msg.distance) || 0), maxDist);
+      p.distance = Math.max(p.distance, claimed);
+      p.score = Math.max(p.score, Math.min(Math.max(0, Number(msg.score) || 0), 150 * elapsed + 300));
+      const lane = Math.round(Number(msg.lane));
+      p.lane = lane >= 0 && lane <= 2 ? lane : 1;
+
+      if (msg.finished && p.distance >= FINISH - 5) {
         p.finished = true;
-        p.finishTime = Number(msg.finishTime) || (Date.now() - room.startedAt);
-        p.distance = 2000;
+        p.distance = FINISH;
+        p.finishTime = now - room.startedAt; // temps mesuré par le serveur : équitable
+        if (!room.endTimer) room.endTimer = setTimeout(() => finishRace(room), AFTER_FIRST_MS);
       }
       broadcast(room, { type: 'roomUpdate', room: publicRoom(room) });
       return checkFinish(room);
@@ -164,8 +198,9 @@ wss.on('connection', (ws) => {
       const room = info && rooms.get(info.code);
       if (!room) return send(ws, { type: 'error', message: 'Tu n’es dans aucune course.' });
       if (room.hostId !== info.playerId) return send(ws, { type: 'error', message: 'Seul l’hôte peut lancer une revanche.' });
+      clearEndTimer(room);
       room.status = 'waiting';
-      for (const p of room.players) { p.distance = 0; p.score = 0; p.finished = false; p.finishTime = null; p.lane = 1; }
+      for (const p of room.players) { p.distance = 0; p.score = 0; p.lane = 1; p.finished = false; p.finishTime = null; }
       return broadcast(room, { type: 'rematch', room: publicRoom(room) });
     }
 
@@ -181,11 +216,20 @@ wss.on('connection', (ws) => {
   ws.on('error', () => removePlayer(ws));
 });
 
-// Nettoyage : les salles en attente de plus de 2 h sont supprimées.
+// Heartbeat : ping toutes les 25 s ; une connexion qui ne répond pas est fermée.
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.isAlive) { ws.terminate(); continue; }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, HEARTBEAT_MS).unref();
+
+// Nettoyage : les salles de plus de 2 h sont supprimées.
 setInterval(() => {
   const now = Date.now();
   for (const [code, room] of rooms) {
-    if (now - room.createdAt > 2 * 60 * 60 * 1000) rooms.delete(code);
+    if (now - room.createdAt > 2 * 60 * 60 * 1000) { clearEndTimer(room); rooms.delete(code); }
   }
 }, 15 * 60 * 1000).unref();
 
