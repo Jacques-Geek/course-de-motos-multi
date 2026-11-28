@@ -9,7 +9,7 @@ const { WebSocketServer } = require('ws');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-const FINISH = 2000;            // longueur de la course (m)
+const FINISH = 6000;            // longueur de la course (m)
 const COUNTDOWN_MS = 3000;      // compte à rebours côté client
 const MAX_SPEED_MPS = 75;       // vitesse max plausible (boost = ~68 m/s)
 const AFTER_FIRST_MS = 60000;   // la course se termine 60 s après le premier arrivé

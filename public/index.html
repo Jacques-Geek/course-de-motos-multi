@@ -113,7 +113,7 @@ canvas{display:block;width:100%;height:auto;aspect-ratio:7/10;background:#0f1d2b
     <button class="btn" id="btn-start" disabled>Démarrer la course</button>
     <button class="btn ghost" id="btn-leave">Quitter</button>
   </div>
-  <p class="muted" style="font-size:13px">Seul l’hôte peut lancer la course. La course fait 2 000 m. Tout le monde affronte le même trafic.</p>
+  <p class="muted" style="font-size:13px">Seul l’hôte peut lancer la course. La course fait 6 000 m. Tout le monde affronte le même trafic.</p>
   <div id="lobby-err" class="err hidden"></div>
 </section>
 
@@ -152,7 +152,7 @@ const $=id=>document.getElementById(id);
 // ======================================================================
 //  GÉOMÉTRIE — une seule source de vérité pour la route et les voies
 // ======================================================================
-const W=420, H=600, FINISH=2000;
+const W=420, H=600, FINISH=6000;
 const ROAD_L=56, ROAD_R=364;                 // bords de la chaussée
 const LANE_W=(ROAD_R-ROAD_L)/3;              // largeur d'une voie (~102,7 px)
 const laneX=l=>ROAD_L+LANE_W*(l+.5);         // centre exact de chaque voie
@@ -549,7 +549,7 @@ function startRace(seed){
   newGame(seed!=null?seed:(Math.random()*4294967296)>>>0);
   $('btn-pause').classList.toggle('hidden',multi); $('btn-pause').textContent='⏸ Pause';
   $('race-rank').classList.toggle('hidden',!multi);
-  $('race-hint').textContent=multi?'Course de 2 000 m — un accident te fait perdre du temps, mais continue !':'Esquive le trafic, dépasse tout le monde et tiens la distance !';
+  $('race-hint').textContent=multi?'Course de 6 000 m — un accident te fait perdre du temps, mais continue !':'Esquive le trafic, dépasse tout le monde et tiens la distance !';
   if(multi) renderRank();
 }
 function endSolo(){
